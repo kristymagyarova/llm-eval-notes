@@ -31,6 +31,8 @@
   h1{ font-family:var(--display); font-weight:600; font-size:clamp(26px,4vw,36px);
       line-height:1.2; letter-spacing:-.012em; margin:0 0 16px; max-width:24ch; }
   .standfirst{ font-size:16px; color:var(--ink-soft); margin:0; max-width:62ch; }
+  .byline{ margin:20px 0 0; padding-top:16px; border-top:1px solid var(--blush-deep);
+           font-family:var(--display); font-weight:500; font-size:15px; color:var(--ink); }
 
   .statband{ border-bottom:1px solid var(--rule); }
   .statband .wrap{ display:grid; grid-template-columns:repeat(3,1fr);
@@ -79,6 +81,20 @@
               border-radius:4px; background:var(--code-bg); }
   figcaption{ margin-top:8px; font-size:12px; color:var(--muted); font-style:italic; max-width:68ch; }
 
+  .noise{ max-width:68ch; margin:6px 0 20px; padding:22px 22px 16px;
+          background:var(--blush); border-radius:4px; }
+  .noise-track{ position:relative; height:44px; margin:0 6px;
+                border-bottom:1px solid var(--blush-deep); }
+  .noise-band{ position:absolute; top:8px; bottom:0; background:var(--blush-deep); border-radius:2px; }
+  .noise-run{ position:absolute; bottom:-4px; width:9px; height:9px; border-radius:50%;
+              background:var(--rose); transform:translateX(-50%); }
+  .noise-run i{ position:absolute; bottom:14px; left:50%; transform:translateX(-50%);
+                font-style:normal; font-size:11.5px; color:var(--rose-deep);
+                font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .noise-scale{ display:flex; justify-content:space-between; margin:7px 6px 0;
+                font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .noise-note{ margin:12px 0 0; font-size:12.5px; color:var(--ink-soft); max-width:none; }
+
   .ask{ background:var(--blush); border-radius:4px; padding:22px 24px; margin:0; }
   .ask h2{ margin-top:0; }
   .ask p:last-child{ margin-bottom:0; }
@@ -98,6 +114,7 @@
     <p class="eyebrow">Working notes · July 2026</p>
     <h1>Putting an eval layer on an LLM feature — and finding out the score was wrong</h1>
     <p class="standfirst">I wanted to learn how evals actually work in practice, so I built one on a toy project of my own. Two of the three things it taught me apply to any LLM feature, including the ones we ship for clients.</p>
+    <p class="byline">Kristína Magyarová</p>
   </div>
 </header>
 
@@ -121,6 +138,21 @@
     <figure>
       <img src="screenshots/02-eval-flow.png" alt="Eval workflow: dataset trigger, generate, judge, score, set outputs, set metrics">
       <figcaption>Six nodes: read a row from the dataset → generate → judge → score → write results back → track the metric.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>labelling the golden set</h2><div class="h2rule"></div>
+    <p>Six articles, 24 atomic facts, labelled by hand. Three rules I only arrived at by getting them wrong first — these are the transferable part:</p>
+    <ul class="list">
+      <li><strong>One fact per item.</strong> My first label read <code>Zyaire Wilkins, 21, Florida student, arrested by FBI</code> — four facts in one checkbox. The judge marked it present on the strength of the name and age; “student” appears nowhere in the output. A compound item can’t be half-ticked, so the judge defaults to lenient.</li>
+      <li><strong>Label from the full source, not a snippet.</strong> One label was written against a truncated excerpt, which made a correctly-reported figure look invented. A golden set is only as good as the text it was written from.</li>
+      <li><strong>Don’t label what isn’t there.</strong> Twice I caught myself writing a plausible fact the source never stated — the same failure I was asking the judge to catch in the model.</li>
+    </ul>
+
+    <figure>
+      <img src="screenshots/04-golden-set.png" alt="Golden set spreadsheet with source text, labelled facts and results written back">
+      <figcaption>The dataset lives in a Google Sheet. n8n reads it row by row and writes the output, the score and the full judge verdict back into the same sheet.</figcaption>
     </figure>
   </section>
 
@@ -179,6 +211,47 @@
   </section>
 
   <section>
+    <h2>the noise floor</h2><div class="h2rule"></div>
+    <p>Four identical runs. No changes of any kind between them.</p>
+
+    <div class="noise" role="img" aria-label="Four identical runs scored 0.92, 0.93, 0.93 and 0.96 — a spread of 0.04 with nothing changed between them.">
+      <div class="noise-track">
+        <div class="noise-band" style="left:0%; right:0%;"></div>
+        <div class="noise-run" style="left:0%"><i>0.92</i></div>
+        <div class="noise-run" style="left:25%"><i>0.93 ×2</i></div>
+        <div class="noise-run" style="left:26.5%"></div>
+        <div class="noise-run" style="left:100%"><i>0.96</i></div>
+      </div>
+      <div class="noise-scale"><span>0.92</span><span>mean 0.935 · sd 0.017 · range 0.04</span><span>0.96</span></div>
+      <p class="noise-note"><strong>Working rule:</strong> a difference below ~0.035 (2 sd) is not a result.</p>
+    </div>
+
+    <p>This is the cheapest useful number here — four clicks — and it’s the one that stops you tuning a prompt for a week against movement that was always going to happen anyway. It’s also the answer to the obvious question about any A/B result: <em>how do you know that isn’t noise?</em></p>
+
+    <figure>
+      <img src="screenshots/03-evaluations-runs.png" alt="n8n Evaluations tab showing the metric tracked across successive runs">
+      <figcaption>Runs tracked in n8n’s Evaluations tab. The workflow sets the metric itself, so score history comes for free — no separate store to build.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>how it’s wired</h2><div class="h2rule"></div>
+    <p>The eval is a separate workflow from the thing being evaluated. It reads the golden set row by row, so every run scores the same frozen sample — otherwise a prompt change and fresh input data move at the same time and neither can be blamed.</p>
+    <pre><code>When fetching a dataset row   → Google Sheets, one row per run
+  → HTTP Request                generate the output  (prompt under test)
+  → HTTP Request                judge it             (temp 0, JSON out)
+  → Code                        parse, score, fail loud on bad JSON
+  → Set Outputs                 write results back to the sheet
+  → Set Metrics                 track the score across runs</code></pre>
+    <p>One detail worth copying: if the judge returns unparseable JSON, the workflow throws rather than recording a zero. A zero looks like a bad output; it’s actually a broken judge. Conflating the two quietly poisons every number downstream.</p>
+
+    <figure>
+      <img src="screenshots/01-production-flow.png" alt="The production workflow: schedule, four RSS reads, merge, article fetch, model call, email">
+      <figcaption>The thing being evaluated, after the fix — the article fetch and text extraction now sit between the feed merge and the model call.</figcaption>
+    </figure>
+  </section>
+
+  <section>
     <h2>what this doesn’t cover</h2><div class="h2rule"></div>
     <ul class="list">
       <li>Six articles, 24 items — enough to build the mechanism, not enough for confident deltas.</li>
@@ -186,6 +259,13 @@
       <li>Coverage only. It checks that required facts are <em>present</em> and is structurally blind to invented ones — a summary carrying every labelled fact plus one fabricated sentence would still score 1.00. Faithfulness is the metric that catches that, and it needs no golden labels because the source document is the reference, which also means it can run on live traffic.</li>
       <li>Four runs is a thin basis for a noise estimate. The ±0.04 is indicative, not precise.</li>
     </ul>
+  </section>
+
+  <section>
+    <h2>why six articles was enough to bother</h2><div class="h2rule"></div>
+    <p>The sample is small. But the three things it surfaced don’t depend on sample size, and that’s the argument for building the smallest version first rather than planning a proper one.</p>
+    <p><strong>A truncation bug, a non-deterministic model and a noise floor look the same at n=6 as at n=600.</strong> The 600-character cutoff had been quietly costing every verifiable number in a story, every weekday morning, without me noticing. Six labelled articles found it in an evening.</p>
+    <p><strong>The useful output was never the score.</strong> It was finding out that my first number described a system that doesn’t exist, and that my second one moves by ±0.04 on its own. At this stage an eval’s job isn’t to certify that the thing is good — it’s to tell you whether you can trust your own numbers yet.</p>
   </section>
 
   <section class="ask">
