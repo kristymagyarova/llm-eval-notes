@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes: putting an eval layer on an LLM feature</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Working notes from building a golden set, an LLM judge and a measured noise floor for an LLM feature in n8n.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,500;0,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --rose:#9E4A63; --rose-deep:#7E3850; --blush:#F8EDF0; --blush-deep:#F2DCE3;
+    --ink:#2E2A2C; --ink-soft:#5C5457; --muted:#857A7E; --rule:#E9DDE1;
+    --page:#FFFFFF; --code-bg:#FBF6F7;
+    --display:"Lora",Georgia,serif; --body:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  }
+  *,*::before,*::after{ box-sizing:border-box; }
+  body{ margin:0; background:var(--page); color:var(--ink); font-family:var(--body);
+        font-size:15px; line-height:1.62; -webkit-font-smoothing:antialiased; }
+  .wrap{ max-width:760px; margin:0 auto; padding:0 28px; }
+  a{ color:var(--rose-deep); text-decoration:none; border-bottom:1px solid var(--blush-deep); }
+  a:hover{ border-bottom-color:var(--rose); }
+  a:focus-visible{ outline:2px solid var(--rose); outline-offset:3px; border-radius:2px; }
+
+  header.top{ background:var(--blush); border-bottom:1px solid var(--blush-deep); }
+  header.top .wrap{ padding-top:46px; padding-bottom:38px; }
+  .eyebrow{ font-size:10.5px; letter-spacing:.2em; text-transform:uppercase;
+            color:var(--rose); font-weight:600; margin:0 0 18px; }
+  h1{ font-family:var(--display); font-weight:600; font-size:clamp(26px,4vw,36px);
+      line-height:1.2; letter-spacing:-.012em; margin:0 0 16px; max-width:24ch; }
+  .standfirst{ font-size:16px; color:var(--ink-soft); margin:0; max-width:62ch; }
+
+  .statband{ border-bottom:1px solid var(--rule); }
+  .statband .wrap{ display:grid; grid-template-columns:repeat(3,1fr);
+                   padding-top:26px; padding-bottom:26px; }
+  .stat{ text-align:center; padding:2px 10px; border-left:1px solid var(--rule); }
+  .stat:first-child{ border-left:0; }
+  .stat b{ display:block; font-family:var(--display); font-weight:600;
+           font-size:clamp(22px,3vw,29px); line-height:1.1;
+           font-variant-numeric:tabular-nums; }
+  .stat span{ display:block; margin-top:6px; font-size:11px; line-height:1.4; color:var(--muted); }
+
+  main{ padding-top:42px; padding-bottom:70px; }
+  section{ margin:0 0 38px; }
+  h2{ font-family:var(--display); font-weight:500; font-size:22px; color:var(--rose);
+      margin:0 0 4px; }
+  .h2rule{ height:1px; background:var(--rule); margin:0 0 18px; }
+  h3{ font-family:var(--display); font-weight:600; font-size:16px; margin:22px 0 7px; }
+  p{ margin:0 0 13px; max-width:68ch; }
+
+  ul.list{ margin:0 0 13px; padding:0; list-style:none; max-width:68ch; }
+  ul.list li{ position:relative; padding-left:19px; margin:0 0 8px; }
+  ul.list li::before{ content:""; position:absolute; left:0; top:.72em;
+                      width:7px; height:1px; background:var(--rose); }
+
+  .finding{ border-left:2px solid var(--rose); padding:2px 0 2px 18px; margin:0 0 16px; max-width:68ch; }
+  .finding b{ display:block; font-family:var(--display); font-size:16px; font-weight:600; margin-bottom:4px; }
+  .finding span{ display:block; color:var(--ink-soft); font-size:14.5px; }
+
+  .tablewrap{ overflow-x:auto; margin:0 0 16px; }
+  table{ border-collapse:collapse; width:100%; font-size:13.5px; font-variant-numeric:tabular-nums; }
+  caption{ caption-side:bottom; text-align:left; font-size:12px; color:var(--muted);
+           padding-top:8px; font-style:italic; }
+  th,td{ text-align:left; padding:8px 14px 8px 0; border-bottom:1px solid var(--rule); }
+  thead th{ font-size:10.5px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted);
+            font-weight:600; border-bottom:1px solid var(--ink); padding-bottom:6px; }
+  .yes{ color:var(--rose); } .no{ color:var(--muted); }
+
+  code{ font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12.5px;
+        background:var(--code-bg); color:var(--rose-deep); padding:1.5px 5px; border-radius:3px; }
+  pre{ background:var(--code-bg); border:1px solid var(--rule); border-radius:4px;
+       padding:13px 15px; overflow-x:auto; margin:0 0 16px; max-width:68ch; }
+  pre code{ background:none; padding:0; color:var(--ink); }
+
+  figure{ margin:0 0 20px; }
+  figure img{ display:block; width:100%; height:auto; border:1px solid var(--rule);
+              border-radius:4px; background:var(--code-bg); }
+  figcaption{ margin-top:8px; font-size:12px; color:var(--muted); font-style:italic; max-width:68ch; }
+
+  .ask{ background:var(--blush); border-radius:4px; padding:22px 24px; margin:0; }
+  .ask h2{ margin-top:0; }
+  .ask p:last-child{ margin-bottom:0; }
+
+  @media (max-width:560px){
+    .statband .wrap{ grid-template-columns:1fr; }
+    .stat{ border-left:0; border-top:1px solid var(--rule); padding-top:16px; margin-top:16px; }
+    .stat:first-child{ border-top:0; padding-top:0; margin-top:0; }
+  }
+  @media print{ body{ font-size:10.5pt; } a{ border:0; } figure,section,table{ break-inside:avoid; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Working notes · July 2026</p>
+    <h1>Putting an eval layer on an LLM feature — and finding out the score was wrong</h1>
+    <p class="standfirst">I wanted to learn how evals actually work in practice, so I built one on a toy project of my own. Two of the three things it taught me apply to any LLM feature, including the ones we ship for clients.</p>
+  </div>
+</header>
+
+<div class="statband">
+  <div class="wrap">
+    <div class="stat"><b>0.96 → 0.17</b><span>gap between what the eval scored<br>and what actually shipped</span></div>
+    <div class="stat"><b>±0.04</b><span>how much the score moves<br>when nothing changes</span></div>
+    <div class="stat"><b>24</b><span>judge verdicts checked<br>by hand, blind</span></div>
+  </div>
+</div>
+
+<div class="wrap">
+<main>
+
+  <section>
+    <h2>the setup</h2><div class="h2rule"></div>
+    <p>I had a small n8n workflow that emails me a daily AI/tech digest — four RSS feeds, Claude writes a short block per story, Gmail. It looked fine, which is not a quality claim, so I built a second workflow to evaluate the first one.</p>
+    <p>The eval is: a golden set of six articles where I hand-labelled the facts a summary <em>must</em> carry; an LLM judge that checks each digest against those labels and has to quote the digest as evidence for every “present” verdict; a score written back to the sheet and tracked across runs. Built on n8n’s native evaluation nodes, so score history comes for free.</p>
+    <p><strong>Coverage</strong> = labelled facts found ÷ labelled facts total. Two rules that make it usable: paraphrase counts, and <em>partial counts as absent</em> — if the label is “~8,000 victims” and the digest says “thousands”, that’s a miss, because the number was the news.</p>
+
+    <figure>
+      <img src="screenshots/02-eval-flow.png" alt="Eval workflow: dataset trigger, generate, judge, score, set outputs, set metrics">
+      <figcaption>Six nodes: read a row from the dataset → generate → judge → score → write results back → track the metric.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>what it taught me</h2><div class="h2rule"></div>
+
+    <div class="finding">
+      <b>The eval was scoring an easier task than the one that runs in production.</b>
+      <span>The golden set fed the model full articles. Production truncated each one to 600 characters of RSS snippet. Same article, same prompt, same model — 1.00 in the eval, roughly 0.17 in the email that actually shipped.</span>
+    </div>
+
+    <div class="finding">
+      <b>Same input, same prompt, different output.</b>
+      <span>One run named five items; the next named three. That single article moved 1.00 → 0.83 with nothing changed.</span>
+    </div>
+
+    <div class="finding">
+      <b>The score moves ±0.04 on its own — so most “improvements” would have been imaginary.</b>
+      <span>Four identical runs: 0.96 / 0.93 / 0.93 / 0.92. Anything smaller than that spread isn’t a result.</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>the one worth stealing</h2><div class="h2rule"></div>
+    <p>The baseline came back at 0.96 and it felt too high, so I compared it against the digest that had actually landed in my inbox that morning — same article.</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Labelled fact</th><th>Shipped email</th><th>Eval run</th></tr></thead>
+        <tbody>
+          <tr><td>~8,000 victims</td><td class="no">“thousands of victims”</td><td class="yes">present</td></tr>
+          <tr><td>at least $220,000</td><td class="no">“drained cryptocurrency”</td><td class="yes">present</td></tr>
+          <tr><td>~80 crypto wallets</td><td class="no">absent</td><td class="yes">present</td></tr>
+          <tr><td>five named items</td><td class="no">absent</td><td class="yes">present</td></tr>
+          <tr><td><strong>coverage</strong></td><td class="no"><strong>~0.17</strong></td><td class="yes"><strong>1.00</strong></td></tr>
+        </tbody>
+      </table>
+      <caption>Same article, scored twice — once as the eval saw it, once as it shipped.</caption>
+    </div>
+
+    <p>The cause was one line of preprocessing:</p>
+    <pre><code>.slice(0, 600)</code></pre>
+    <p>The figures live further down the article, so the model never received them. It wasn’t dropping the numbers — <strong>it never had them.</strong> Fixed by fetching each article and passing 4,000 characters instead of 600.</p>
+    <p><strong>The generalisable bit:</strong> an offline eval is only worth as much as it resembles the production path. Mine diverged at one line of preprocessing, and the divergence flattered the score by about six times. Worth checking on anything where we score a model offline and ship it through a different pipeline.</p>
+  </section>
+
+  <section>
+    <h2>checking the judge</h2><div class="h2rule"></div>
+    <p>An unvalidated judge is a random number generator with good manners, so before trusting any of its numbers I graded all 24 labelled items myself — blind, with the judge’s column hidden until mine was done.</p>
+    <p>Raw agreement 24/24, Cohen’s κ = 1.00. <strong>Which is weaker than it sounds:</strong> 22 of 24 items are “present”, so a judge answering “yes” to everything would still score 92%. The test barely pressed on it. What it does show is that we agree on both of the genuine misses, which is the direction that matters.</p>
+
+    <figure>
+      <img src="screenshots/05-judge-output.png" alt="Judge output: per-item present/absent verdicts with evidence quotes">
+      <figcaption>Every “present” verdict has to come with a quote from the digest. If it can’t quote it, it’s absent.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>what this doesn’t cover</h2><div class="h2rule"></div>
+    <ul class="list">
+      <li>Six articles, 24 items — enough to build the mechanism, not enough for confident deltas.</li>
+      <li>One labeller (me), so no measure of how much my own labels drift.</li>
+      <li>Coverage only. It checks that required facts are <em>present</em> and is structurally blind to invented ones — a summary carrying every labelled fact plus one fabricated sentence would still score 1.00. Faithfulness is the metric that catches that, and it needs no golden labels because the source document is the reference, which also means it can run on live traffic.</li>
+      <li>Four runs is a thin basis for a noise estimate. The ±0.04 is indicative, not precise.</li>
+    </ul>
+  </section>
+
+  <section class="ask">
+    <h2>where I’d like input</h2><div class="h2rule"></div>
+    <p>The judge validation is the part I’m least sure about — 24 decisions with that class imbalance doesn’t really stress-test it, and I don’t have a good instinct yet for how many failure cases a golden set needs before κ means something.</p>
+    <p>If you’ve run evals on a real project and I’ve got something backwards here, I’d like to hear it. Happy to walk anyone through the n8n setup — it’s about twenty minutes.</p>
+  </section>
+
+</main>
+</div>
+
+<script>
+  document.querySelectorAll('figure img').forEach(function (img) {
+    img.addEventListener('error', function () { img.closest('figure').remove(); });
+  });
+</script>
+
+</body>
+</html>
